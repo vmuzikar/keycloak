@@ -365,7 +365,7 @@ public class ConfigurationTest extends AbstractConfigurationTest {
 
     @Test
     public void testSetDbUrlOverridesDefaultDataSource() {
-        ConfigArgsConfigSource.setCliArgs("--db=mariadb", "--db-url-host=myhost", "--db-url=jdbc:mariadb://localhost/keycloak");
+        ConfigArgsConfigSource.setCliArgs("--db=mariadb", "--db-url=jdbc:mariadb://localhost/keycloak");
         SmallRyeConfig config = createConfig();
         assertEquals("org.hibernate.dialect.MariaDBDialect",
                 config.getConfigValue("kc.db-dialect").getValue());

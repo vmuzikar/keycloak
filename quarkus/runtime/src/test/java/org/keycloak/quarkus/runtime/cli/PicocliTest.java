@@ -2226,7 +2226,7 @@ Environment.setHomeDir(tmp);
     @Test
     public void failDbUrlCombinedWithDbUrlProperties() {
         NonRunningPicocli nonRunningPicocli = pseudoLaunch("start-dev", "--db-url=jdbc:h2:mem:test", "--db-url-properties=;AUTO_SERVER=TRUE");
-        assertError(nonRunningPicocli, "'db-url' can't be combined with 'db-url-properties'");
+        assertError(nonRunningPicocli, "The option 'db-url' can't be combined with 'db-url-properties'. Remove one or the other.");
     }
 
     @Test
@@ -2239,6 +2239,26 @@ Environment.setHomeDir(tmp);
     public void failNamedDatasourceDbUrlCombinedWithDbUrlProperties() {
         NonRunningPicocli nonRunningPicocli = pseudoLaunch("start-dev", "--db-kind-user-store=postgres", "--db-url-full-user-store=jdbc:postgresql://localhost/keycloak", "--db-url-properties-user-store=?foo=bar");
         assertError(nonRunningPicocli, "'db-url-full-user-store' can't be combined with 'db-url-properties-user-store'");
+    }
+
+    @Test
+    public void namedDatasourceDbUrlPropertiesAllowedWithDefaultDbUrl() {
+        NonRunningPicocli nonRunningPicocli = pseudoLaunch("start-dev", "--db=postgres", "--db-url=jdbc:postgresql://localhost/keycloak", "--db-kind-user-store=postgres", "--db-url-properties-user-store=?foo=bar");
+        assertNoError(nonRunningPicocli);
+    }
+
+    @Test
+    public void failDbUrlCombinedWithDbUrlHostFromEnv() {
+        putEnvVars(Map.of("KC_DB_URL", "jdbc:postgresql://localhost/keycloak", "KC_DB_URL_HOST", "db"));
+        NonRunningPicocli nonRunningPicocli = pseudoLaunch("start-dev", "--db=postgres");
+        assertError(nonRunningPicocli, "'db-url' can't be combined with 'db-url-host'");
+    }
+
+    @Test
+    public void dbUrlCombinedWithDbUrlHostIgnoredForBuild() {
+        putEnvVars(Map.of("KC_DB_URL", "jdbc:postgresql://localhost/keycloak", "KC_DB_URL_HOST", "db"));
+        NonRunningPicocli nonRunningPicocli = pseudoLaunch("build", "--db=postgres");
+        assertNoError(nonRunningPicocli);
     }
 
     @Test

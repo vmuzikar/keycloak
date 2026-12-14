@@ -16,11 +16,13 @@
  */
 package org.keycloak.quarkus.runtime.configuration.mappers;
 
+import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
@@ -28,6 +30,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.keycloak.common.Profile;
@@ -77,6 +80,7 @@ public class PropertyMapper<T> {
     private final String description;
     private final BooleanSupplier required;
     private final String requiredWhen;
+    private final List<String> exclusiveWith;
     private final String from;
 
     private final String namedProperty;
@@ -84,13 +88,14 @@ public class PropertyMapper<T> {
     PropertyMapper(PropertyMapper<T> mapper, String from, String to, String mapFrom, String namedProperty, ValueMapper parentMapper) {
         this(mapper.option, to, mapper.enabled, mapper.enabledWhen, mapper.mapper, mapFrom, parentMapper,
                 mapper.paramLabel, mapper.mask, mapper.validator, mapper.description, mapper.required,
-                mapper.requiredWhen, from, namedProperty);
+                mapper.requiredWhen, mapper.exclusiveWith, from, namedProperty);
     }
 
     PropertyMapper(Option<T> option, String to, Function<AbstractCommand, Boolean> enabled, String enabledWhen,
                    ValueMapper mapper, String mapFrom, ValueMapper parentMapper,
                    String paramLabel, boolean mask, BiConsumer<PropertyMapper<T>, ConfigValue> validator,
-                   String description, BooleanSupplier required, String requiredWhen, String from, String namedProperty) {
+                   String description, BooleanSupplier required, String requiredWhen, List<String> exclusiveWith,
+                   String from, String namedProperty) {
         this.option = option;
         this.from = from == null ? NS_KEYCLOAK_PREFIX + this.option.getKey() : from;
         this.to = to == null ? getFrom() : to;
@@ -103,6 +108,7 @@ public class PropertyMapper<T> {
         this.cliFormat = toCliFormat(option.getKey());
         this.required = required;
         this.requiredWhen = requiredWhen;
+        this.exclusiveWith = List.copyOf(exclusiveWith);
         this.envVarFormat = toEnvVarFormat(getFrom());
         this.validator = validator;
         this.description = description;
@@ -222,6 +228,13 @@ public class PropertyMapper<T> {
         return Optional.of(requiredWhen)
                 .filter(StringUtil::isNotBlank)
                 .map(e -> "Required when " + e);
+    }
+
+    /**
+     * @return keys of the options this option can't be combined with, see {@link Builder#exclusiveWith(Option[])}
+     */
+    public List<String> getExclusiveWith() {
+        return exclusiveWith;
     }
 
     public Class<T> getType() {
@@ -400,6 +413,7 @@ public class PropertyMapper<T> {
         private String description;
         private BooleanSupplier isRequired = () -> false;
         private String requiredWhen = "";
+        private final List<String> exclusiveWith = new ArrayList<>();
         private BiFunction<String, Set<String>, Set<String>> wildcardKeysTransformer;
         private ValueMapper wildcardMapFrom;
 
@@ -548,6 +562,50 @@ public class PropertyMapper<T> {
             return this;
         }
 
+        /**
+         * Declares that this option can't be set together with any of the given options. Setting both fails the validation,
+         * and the description of this option is extended accordingly.
+         * <p>
+         * For a wildcard option, a given wildcard option is resolved for the same wildcard value.
+         * For example {@code db-url-host-<datasource>} exclusive with {@code db-url-full-<datasource>} rejects
+         * {@code db-url-host-store} combined with {@code db-url-full-store}.
+         */
+        public Builder<T> exclusiveWith(Option<?>... others) {
+            for (Option<?> other : others) {
+                String otherKey = other.getKey();
+                this.exclusiveWith.add(otherKey);
+                addValidator((mapper, value) -> validateExclusiveWith(mapper, otherKey));
+                if (this.description != null) {
+                    this.description = String.format("%s Can't be combined with the `%s` option.", this.description, otherKey);
+                }
+            }
+            return this;
+        }
+
+        private static void validateExclusiveWith(PropertyMapper<?> mapper, String otherKey) {
+            String namedProperty = mapper.getNamedProperty().orElse(null);
+            String resolvedOtherKey = resolveKey(otherKey, namedProperty);
+            if (!Configuration.isSet(resolvedOtherKey)) {
+                return;
+            }
+            // report all the options conflicting with the other option at once, not only the one being validated
+            Set<String> conflicting = new TreeSet<>();
+            conflicting.add(mapper.getFrom().substring(NS_KEYCLOAK_PREFIX.length()));
+            Stream.concat(PropertyMappers.getMappers().stream(), PropertyMappers.getWildcardMappers().stream())
+                    .filter(m -> m.getExclusiveWith().contains(otherKey))
+                    .map(m -> resolveKey(m.getOption().getKey(), namedProperty))
+                    .filter(Configuration::isSet)
+                    .forEach(conflicting::add);
+            throw new PropertyException("The option '%s' can't be combined with %s. Remove one or the other."
+                    .formatted(resolvedOtherKey, conflicting.stream().map(key -> "'" + key + "'").collect(Collectors.joining(", "))));
+        }
+
+        private static String resolveKey(String key, String namedProperty) {
+            return namedProperty != null && WildcardOptionsUtil.isWildcardOption(key)
+                    ? WildcardOptionsUtil.getWildcardNamedKey(key, namedProperty)
+                    : key;
+        }
+
         public Builder<T> wildcardKeysTransformer(BiFunction<String, Set<String>, Set<String>> wildcardValuesTransformer) {
             this.wildcardKeysTransformer = wildcardValuesTransformer;
             return this;
@@ -595,7 +653,7 @@ public class PropertyMapper<T> {
                 throw new AssertionError("Non-hidden options require a description");
             }
             if (option.getKey().contains(WildcardOptionsUtil.WILDCARD_START)) {
-                return new WildcardPropertyMapper<>(opt, to, enabled, enabledWhen, mapper, mapFrom, parentMapper, paramLabel, isMasked, validator, description, isRequired, requiredWhen, wildcardKeysTransformer, wildcardMapFrom);
+                return new WildcardPropertyMapper<>(opt, to, enabled, enabledWhen, mapper, mapFrom, parentMapper, paramLabel, isMasked, validator, description, isRequired, requiredWhen, exclusiveWith, wildcardKeysTransformer, wildcardMapFrom);
             }
             if (wildcardKeysTransformer != null || wildcardMapFrom != null) {
                 throw new AssertionError("Wildcard operations not expected with non-wildcard mapper");
@@ -603,7 +661,7 @@ public class PropertyMapper<T> {
             if (!option.isBuildTime() && to != null && PropertyMappers.isSpiBuildTimeProperty(to, true)) {
                 throw new AssertionError("A runtime option should not map to a build time spi option");
             }
-            return new PropertyMapper<>(opt, to, enabled, enabledWhen, mapper, mapFrom, parentMapper, paramLabel, isMasked, validator, description, isRequired, requiredWhen, null, null);
+            return new PropertyMapper<>(opt, to, enabled, enabledWhen, mapper, mapFrom, parentMapper, paramLabel, isMasked, validator, description, isRequired, requiredWhen, exclusiveWith, null, null);
         }
     }
 

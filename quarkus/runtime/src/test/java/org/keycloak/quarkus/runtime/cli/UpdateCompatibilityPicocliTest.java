@@ -276,7 +276,7 @@ public class UpdateCompatibilityPicocliTest extends AbstractConfigurationTest {
         result = pseudoLaunch(UpdateCompatibility.NAME, UpdateCompatibilityCheck.NAME, UpdateCompatibilityCheck.INPUT_OPTION_NAME, jsonFile.getAbsolutePath(), "--db-url", "jdbc:h2:mem:keycloakdb");
         assertEquals(CompatibilityResult.ExitCode.RECREATE.value(), result.exitCode);
 
-        // Assert that db-url-* options are not written to metadata when db-url is present
+        // Assert that no db-url-* options are written to metadata when only db-url is set
         result = pseudoLaunch(UpdateCompatibility.NAME, UpdateCompatibilityMetadata.NAME, UpdateCompatibilityMetadata.OUTPUT_OPTION_NAME, jsonFile.getAbsolutePath(), "--db-url", "jdbc:h2:mem:keycloakdb");
         assertThat(result.getOutString(), containsString("Metadata:"));
         assertEquals(0, result.exitCode);
